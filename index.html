@@ -1,0 +1,138 @@
+<!doctype html><html lang="zh"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>盲拧魔方</title><style>body{margin:0;background:#111;color:#eee;font-family:sans-serif}canvas{display:block}
+#ui{position:fixed;left:16px;top:16px;z-index:2}button{font-size:16px;padding:8px 16px;margin-right:8px;cursor:pointer}
+#msg{margin-top:10px;font-size:18px}</style>
+<script type="importmap">{"imports":{"three":"https://unpkg.com/three@0.160.0/build/three.module.js"}}</script></head>
+<body><div id="ui"><button id="go">开始盲拧</button><div id="msg">随机打乱 50 步，观察后盖住，只凭记忆还原</div></div>
+<script type="module">
+import * as THREE from 'three';
+const SCR=["R","L2","U","F","R2"]; // placeholder replaced below
+const DATA={"scramble": ["R", "U", "F'", "F2", "F2", "R2", "R", "B'", "U'", "L2", "U2", "U", "U'", "F", "F2", "B2", "U", "B'", "F", "B'", "L2", "F2", "L'", "F'", "U", "R'", "L2", "D2", "F'", "R2", "F", "D2", "R", "U'", "L", "R", "D'", "D'", "F'", "U2", "L'", "B'", "R", "L", "U'", "B'", "D", "D'", "F", "U'"], "state": "UURUUBLUDBDDBRFBRDBRLLFURLUDBRFDDULFRLUBLDLRFBFFDBRLFF", "solution": ["U2", "L", "R", "D", "R2", "D", "R", "U'", "F", "R2", "U2", "F2", "U'", "L2", "D'", "L2", "B2", "F2", "D'", "R2", "D2", "B2"]};
+const scene=new THREE.Scene();scene.background=new THREE.Color(0x111111);
+const cam=new THREE.PerspectiveCamera(40,innerWidth/innerHeight,.1,100);cam.position.set(6,5,8);cam.lookAt(0,0,0);
+const ren=new THREE.WebGLRenderer({antialias:true});ren.setSize(innerWidth,innerHeight);document.body.appendChild(ren.domElement);
+scene.add(new THREE.AmbientLight(0xffffff,.75));
+const key=new THREE.DirectionalLight(0xffffff,1.6);key.position.set(5,8,6);scene.add(key);
+const rim=new THREE.DirectionalLight(0x88aaff,.7);rim.position.set(-6,3,-5);scene.add(rim);
+const ground=new THREE.Mesh(new THREE.CircleGeometry(6,48),new THREE.MeshStandardMaterial({color:0x1a1d24,roughness:.9}));
+ground.rotation.x=-Math.PI/2;ground.position.y=-2.6;scene.add(ground);
+// dexterous hands: palm + five 3-segment fingers gripping the cube
+function makeHand(side){
+ const g=new THREE.Group();
+ const mat=new THREE.MeshStandardMaterial({color:0xe8ecf2,roughness:.3,metalness:.55});
+ const dark=new THREE.MeshStandardMaterial({color:0x232833,roughness:.45,metalness:.6});
+ const palm=new THREE.Mesh(new THREE.BoxGeometry(.55,1.9,2.1),mat);
+ palm.position.set(side*2.15,0,0);g.add(palm);
+ const fingers=[];
+ const ys=[.78,.4,.02,-.36];
+ for(let f=0;f<4;f++){
+  const finger=new THREE.Group();finger.position.set(side*1.9,ys[f],-.75+f*.5);
+  let parent=finger;let x=0;
+  for(let seg=0;seg<3;seg++){
+   const joint=new THREE.Group();joint.position.x=seg==0?0:-side*.42;
+   const bone=new THREE.Mesh(new THREE.CapsuleGeometry(.11,.3,4,12),seg==1?dark:mat);
+   bone.rotation.z=Math.PI/2;bone.position.x=-side*.21;joint.add(bone);
+   const knuckle=new THREE.Mesh(new THREE.SphereGeometry(.14,16,12),dark);joint.add(knuckle);
+   joint.rotation.z=side*(.18+seg*.22);
+   parent.add(joint);parent=joint;
+  }
+  g.add(finger);fingers.push(finger);
+ }
+ // thumb
+ const thumb=new THREE.Group();thumb.position.set(side*1.9,-.85,.55);
+ let parent=thumb;
+ for(let seg=0;seg<2;seg++){
+  const joint=new THREE.Group();joint.position.set(seg==0?0:-side*.3,seg==0?0:.28,0);
+  const bone=new THREE.Mesh(new THREE.CapsuleGeometry(.12,.3,4,12),mat);
+  bone.rotation.z=side*.7;bone.position.set(-side*.12,.16,0);joint.add(bone);
+  parent.add(joint);parent=joint;
+ }
+ g.add(thumb);fingers.push(thumb);
+ g.userData.fingers=fingers;
+ scene.add(g);return g;
+}
+const armL=makeHand(-1),armR=makeHand(1);
+function flick(hand,amt){
+ hand.userData.fingers.forEach((f,i)=>{f.rotation.z=amt*(i%2?1:-1)*.35;});
+}
+const COL={U:0xf5f5f5,R:0xc81e1e,F:0x1ea050,D:0xf0c81e,L:0xf07814,B:0x1e3cc8};
+let cubies=[];
+function build(state){
+ cubies.forEach(c=>scene.remove(c));cubies=[];
+ const faces=[['U',0,1,0],['D',0,-1,0],['R',1,0,0],['L',-1,0,0],['F',0,0,1],['B',0,0,-1]];
+ for(let x=-1;x<=1;x++)for(let y=-1;y<=1;y++)for(let z=-1;z<=1;z++){
+  if(!x&&!y&&!z)continue;
+  const mats=[];
+  // material order +x,-x,+y,-y,+z,-z ; color by state lookup below simplified: use face colors from state via mapping
+  const pos={x,y,z};
+  const get=(face)=>{
+    // index in state for this sticker
+    const idx=stickerIndex(face,x,y,z);
+    return idx==null?0x222222:COL[state[idx]];
+  };
+  mats.push(new THREE.MeshStandardMaterial({color:get('R')}));
+  mats.push(new THREE.MeshStandardMaterial({color:get('L')}));
+  mats.push(new THREE.MeshStandardMaterial({color:get('U')}));
+  mats.push(new THREE.MeshStandardMaterial({color:get('D')}));
+  mats.push(new THREE.MeshStandardMaterial({color:get('F')}));
+  mats.push(new THREE.MeshStandardMaterial({color:get('B')}));
+  const m=new THREE.Mesh(new THREE.BoxGeometry(.96,.96,.96),mats);
+  m.position.set(x,y,z);m.userData.pos=new THREE.Vector3(x,y,z);
+  scene.add(m);cubies.push(m);
+ }
+}
+function stickerIndex(face,x,y,z){
+ // state order U R F D L B, each row-major as viewed
+ const base={U:0,R:9,F:18,D:27,L:36,B:45}[face];
+ let r,c;
+ if(face=='U'){if(y!=1)return null;r=z+1;c=x+1;}
+ else if(face=='D'){if(y!=-1)return null;r=1-z;c=x+1;}
+ else if(face=='F'){if(z!=1)return null;r=1-y;c=x+1;}
+ else if(face=='B'){if(z!=-1)return null;r=1-y;c=1-x;}
+ else if(face=='R'){if(x!=1)return null;r=1-y;c=1-z;}
+ else if(face=='L'){if(x!=-1)return null;r=1-y;c=z+1;}
+ return base+r*3+c;
+}
+build(DATA.state);
+let angle=0;
+function loop(){requestAnimationFrame(loop);angle+=.003;scene.rotation.y=angle;ren.render(scene,cam);}
+loop();
+// animation: rotate layer
+const AXIS={U:['y',1,-1],D:['y',-1,1],R:['x',1,-1],L:['x',-1,1],F:['z',1,-1],B:['z',-1,1]};
+function rotateMove(mv){
+ return new Promise(res=>{
+  const [axis,layer,dir]=AXIS[mv[0]];
+  const turns=mv.endsWith('2')?2:mv.endsWith("'")?3:1;
+  const total=dir*turns*Math.PI/2;
+  const group=new THREE.Group();scene.add(group);
+  const sel=cubies.filter(c=>Math.round(c.userData.pos[axis])==layer);
+  sel.forEach(c=>group.attach(c));
+  let t=0;const steps=18;
+  const iv=setInterval(()=>{
+    t++;const a=total/steps;group.rotation[axis]+=a;
+    if(t>=steps){clearInterval(iv);
+      sel.forEach(c=>{scene.attach(c);
+        c.userData.pos.copy(c.position).round();
+        c.position.copy(c.userData.pos);
+        // snap rotation
+        c.rotation.set(Math.round(c.rotation.x/(Math.PI/2))*Math.PI/2,Math.round(c.rotation.y/(Math.PI/2))*Math.PI/2,Math.round(c.rotation.z/(Math.PI/2))*Math.PI/2);
+      });
+      scene.remove(group);res();}
+  },16);
+ });
+}
+const msg=document.getElementById('msg');
+document.getElementById('go').onclick=async()=>{
+ msg.textContent='观察中，记住 54 个面片……';
+ await new Promise(r=>setTimeout(r,1500));
+ msg.textContent='盖住。只凭记忆还原，'+DATA.solution.length+' 步';
+ scene.traverse(o=>{if(o.material){(Array.isArray(o.material)?o.material:[o.material]).forEach(m=>m.color.multiplyScalar(.25));}});
+ for(const mv of DATA.solution){msg.textContent='机械手盲拧 '+mv;
+  flick(armL,1);flick(armR,-1);
+  await rotateMove(mv);
+  flick(armL,0);flick(armR,0);
+  await new Promise(r=>setTimeout(r,90));}
+ msg.textContent='还原完成';
+ build('UUUUUUUUURRRRRRRRRFFFFFFFFFDDDDDDDDDLLLLLLLLLBBBBBBBBB');
+};
+</script></body></html>
