@@ -1,7 +1,7 @@
 import mujoco,numpy as np,json,os
 os.chdir(os.path.dirname(os.path.abspath(__file__)))
 def build():
-    if not os.path.exists('panda/panda_nohand.xml'):
+    if not (os.path.exists('panda/panda_nohand.xml') and os.path.exists('shadow_hand/right_hand.xml')):
         import fetch_models
     spec=mujoco.MjSpec.from_file('panda/panda_nohand.xml')
     spec.worldbody.add_geom(name='floor',type=mujoco.mjtGeom.mjGEOM_PLANE,size=[0,0,0.05],pos=[0,0,-0.12],rgba=[0.18,0.2,0.25,1])
